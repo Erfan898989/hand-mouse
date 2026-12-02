@@ -23,7 +23,7 @@ pip install mediapipe opencv-python pyautogui pillow
 ```
 
 -put camera a bit far an then: ##Run
-## 
+## Run
 
 ```bash
 python hand_mouse_wrist_point.py
