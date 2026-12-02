@@ -22,7 +22,8 @@ A small settings panel lets you change the camera, resolution, smoothing and mor
 pip install mediapipe opencv-python pyautogui pillow
 ```
 
-## Run
+-put camera a bit far an then: ##Run
+## 
 
 ```bash
 python hand_mouse_wrist_point.py
