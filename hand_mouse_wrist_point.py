@@ -8,11 +8,13 @@ Gestures:
   - Thumb + index pinch: hold left mouse button; move the wrist to drag.
   - Keep the pinch held: after RIGHT_CLICK_HOLD seconds, convert the gesture
     into one right click. Releasing the pinch ends the gesture.
-  - Only index + middle fingers raised: scroll like a trackpad; cursor stays put.
+  - Right hand controls the mouse, scrolling, and volume.
+  - Right hand: index + middle raised = scroll; index + middle + ring = volume.
+  - Left middle-thumb pinch holds Alt; right middle-thumb pinch presses Tab.
   - No hand / unrecognized pose: no mouse action.
 
 Run from the project's virtual environment:
-    python hand_mouse.py
+    python hand_mouse_wrist_point.py
 
 Dependencies:
     pip install mediapipe opencv-python pyautogui pillow
@@ -40,8 +42,20 @@ CAMERA_HEIGHT = 720
 PINCH_THRESHOLD = 0.045
 RIGHT_CLICK_HOLD = 1.5        # Seconds
 CURSOR_SMOOTHING = 0.22       # Lower = more responsive
-SCROLL_SENSITIVITY = 2.2
-SCROLL_DEAD_ZONE = 0.006
+# Scroll/volume are controlled by how far the right wrist is held from the
+# starting point of the gesture. Distances are normalized camera coordinates.
+# A is farther than B; speed C is faster than speed D.
+SCROLL_DISTANCE_A = 0.5
+SCROLL_DISTANCE_B = 0.05
+SCROLL_SPEED_C = 3000       # scroll wheel units per second at/above distance A
+SCROLL_SPEED_D = 000    # scroll wheel units per second at distance B
+
+VOLUME_DISTANCE_A = 0.18
+VOLUME_DISTANCE_B = 0.06
+VOLUME_SPEED_C = 5.0       # volume steps per second at/above distance A
+VOLUME_SPEED_D = 1.5       # volume steps per second at distance B
+
+GESTURE_DEAD_ZONE = 0.012
 PREVIEW_WIDTH = 800
 PREVIEW_HEIGHT = 450
 UPDATE_INTERVAL_MS = 10
@@ -129,6 +143,10 @@ def classify_gesture(landmarks):
     ring = finger_up(landmarks, 16, 14)
     pinky = finger_up(landmarks, 20, 18)
 
+    # Three raised fingers (index, middle, ring): volume control.
+    if index and middle and ring and not pinky:
+        return "volume"
+
     if index and middle and not ring and not pinky:
         return "scroll"
 
@@ -171,8 +189,17 @@ class FingerMouseApp:
         self.pinch_is_right_click = False
         self.left_button_down = False
 
-        # Scroll state
-        self.previous_scroll_y = None
+        # Scroll / volume position-hold states
+        self.scroll_anchor_y = None
+        self.scroll_last_time = None
+        self.scroll_accumulator = 0.0
+        self.volume_anchor_y = None
+        self.volume_last_time = None
+        self.volume_accumulator = 0.0
+
+        # Two-hand Alt+Tab chord state
+        self.alt_held = False
+        self.right_alt_pinch_was_active = False
 
         self._build_ui()
         self._start_mediapipe()
@@ -228,7 +255,8 @@ class FingerMouseApp:
 
         help_text = (
             "Open hand: move  |  Pinch: drag / hold for right-click  |  "
-            "Index + middle: scroll  |  Close this window to quit"
+            "Right hand: open=move, pinch=drag, 2 fingers=scroll, 3 fingers=volume  |  "
+            "Left middle+thumb pinch + right middle+thumb pinch: Alt+Tab"
         )
         ttk.Label(outer, text=help_text, wraplength=900).pack(
             anchor="w", pady=(8, 0)
@@ -245,7 +273,7 @@ class FingerMouseApp:
         self.mp_draw = mp.solutions.drawing_utils
         self.hands = self.mp_hands.Hands(
             static_image_mode=False,
-            max_num_hands=1,
+            max_num_hands=2,
             model_complexity=0,
             min_detection_confidence=0.65,
             min_tracking_confidence=0.60,
@@ -278,7 +306,14 @@ class FingerMouseApp:
         self.left_button_down = False
         self.pinch_started_at = None
         self.pinch_is_right_click = False
-        self.previous_scroll_y = None
+        self.scroll_anchor_y = None
+        self.scroll_last_time = None
+        self.scroll_accumulator = 0.0
+        self.volume_anchor_y = None
+        self.volume_last_time = None
+        self.volume_accumulator = 0.0
+        self._release_alt()
+        self.right_alt_pinch_was_active = False
         self.cursor_x = None
         self.cursor_y = None
         self.previous_hand_x = None
@@ -391,24 +426,112 @@ class FingerMouseApp:
             self.previous_hand_y = None
             self.active_pointer_gesture = None
 
-    def _handle_scroll(self, landmarks):
-        # Track the midpoint of the two raised fingertips.
-        y = (landmarks[8].y + landmarks[12].y) / 2
+    @staticmethod
+    def _speed_from_distance(distance_from_anchor, distance_b, distance_a,
+                             speed_d, speed_c):
+        """Map wrist displacement to a speed: B -> D and A -> C."""
+        amount = abs(distance_from_anchor)
+        if amount <= 0:
+            return 0.0
+        if amount <= distance_b:
+            return speed_d
+        if amount >= distance_a:
+            return speed_c
+        ratio = (amount - distance_b) / (distance_a - distance_b)
+        return speed_d + ratio * (speed_c - speed_d)
 
-        if self.previous_scroll_y is not None:
-            delta = self.previous_scroll_y - y
-            if abs(delta) >= SCROLL_DEAD_ZONE:
-                amount = int(delta * 1000 * SCROLL_SENSITIVITY)
-                if amount:
-                    pyautogui.scroll(amount, _pause=False)
+    def _handle_scroll(self, landmarks, now):
+        # Hold the wrist at a vertical offset from the gesture's start point.
+        # More displacement means faster scrolling; no repeated waving needed.
+        y = landmarks[0].y
+        if self.scroll_anchor_y is None:
+            self.scroll_anchor_y = y
+            self.scroll_last_time = now
+            self.scroll_accumulator = 0.0
+            return
 
-        self.previous_scroll_y = y
+        dt = min(max(now - self.scroll_last_time, 0.0), 0.1)
+        self.scroll_last_time = now
+        offset = self.scroll_anchor_y - y  # positive = hand raised = scroll up
+        if abs(offset) < GESTURE_DEAD_ZONE:
+            return
+
+        speed = self._speed_from_distance(
+            offset, SCROLL_DISTANCE_B, SCROLL_DISTANCE_A,
+            SCROLL_SPEED_D, SCROLL_SPEED_C
+        )
+        self.scroll_accumulator += (1 if offset > 0 else -1) * speed * dt
+
+        whole_steps = int(self.scroll_accumulator)
+        if whole_steps:
+            pyautogui.scroll(whole_steps, _pause=False)
+            self.scroll_accumulator -= whole_steps
+
+    def _handle_volume(self, landmarks, now):
+        # Same position-to-speed behavior as scrolling, using Windows media keys.
+        y = landmarks[0].y
+        if self.volume_anchor_y is None:
+            self.volume_anchor_y = y
+            self.volume_last_time = now
+            self.volume_accumulator = 0.0
+            return
+
+        dt = min(max(now - self.volume_last_time, 0.0), 0.1)
+        self.volume_last_time = now
+        offset = self.volume_anchor_y - y  # raised = volume up
+        if abs(offset) < GESTURE_DEAD_ZONE:
+            return
+
+        speed = self._speed_from_distance(
+            offset, VOLUME_DISTANCE_B, VOLUME_DISTANCE_A,
+            VOLUME_SPEED_D, VOLUME_SPEED_C
+        )
+        self.volume_accumulator += (1 if offset > 0 else -1) * speed * dt
+
+        whole_steps = int(self.volume_accumulator)
+        if whole_steps:
+            key = "volumeup" if whole_steps > 0 else "volumedown"
+            for _ in range(abs(whole_steps)):
+                pyautogui.press(key, _pause=False)
+            self.volume_accumulator -= whole_steps
+
+    def _release_alt(self):
+        if self.alt_held:
+            try:
+                pyautogui.keyUp("alt", _pause=False)
+            except Exception:
+                pass
+        self.alt_held = False
+
+    def _update_alt_tab(self, left_landmarks, right_landmarks):
+        # Left middle+thumb pinch holds Alt. A fresh right middle+thumb pinch
+        # while Alt is held taps Tab once. Alt remains down until left release.
+        left_active = (
+            left_landmarks is not None
+            and distance(left_landmarks[4], left_landmarks[12]) < PINCH_THRESHOLD
+        )
+        right_active = (
+            right_landmarks is not None
+            and distance(right_landmarks[4], right_landmarks[12]) < PINCH_THRESHOLD
+        )
+
+        if left_active and not self.alt_held:
+            pyautogui.keyDown("alt", _pause=False)
+            self.alt_held = True
+
+        if self.alt_held and right_active and not self.right_alt_pinch_was_active:
+            pyautogui.press("tab", _pause=False)
+
+        if not left_active:
+            self._release_alt()
+        self.right_alt_pinch_was_active = right_active
 
     def _draw_overlay(self, frame, gesture):
         labels = {
             "open": "OPEN HAND  |  MOVE WITH WRIST POINT",
             "pinch": "PINCH  |  WRIST MOVES / DRAG",
-            "scroll": "TWO FINGERS  |  SCROLL",
+            "scroll": "RIGHT HAND: TWO FINGERS  |  SCROLL",
+            "volume": "RIGHT HAND: THREE FINGERS  |  VOLUME",
             "none": "SHOW A GESTURE",
         }
         cv2.rectangle(frame, (0, 0), (frame.shape[1], 42), (25, 25, 25), -1)
@@ -453,34 +576,51 @@ class FingerMouseApp:
             gesture = "none"
             now = time.time()
 
+            right_landmarks = None
+            left_landmarks = None
+
             if results.multi_hand_landmarks:
-                hand = results.multi_hand_landmarks[0]
-                landmarks = hand.landmark
-                # Landmark coordinates are normalized, so they also draw on
-                # the full-size preview without coordinate conversion.
-                self.mp_draw.draw_landmarks(
-                    frame, hand, self.mp_hands.HAND_CONNECTIONS
-                )
+                for hand_index, hand in enumerate(results.multi_hand_landmarks):
+                    label = "Right"
+                    if results.multi_handedness and hand_index < len(results.multi_handedness):
+                        label = results.multi_handedness[hand_index].classification[0].label
 
-                # Highlight landmark 0: the ONLY point used for cursor movement.
-                wrist_px = int(landmarks[0].x * frame.shape[1])
-                wrist_py = int(landmarks[0].y * frame.shape[0])
-                cv2.circle(frame, (wrist_px, wrist_py), 10, (0, 0, 255), -1)
-                cv2.circle(frame, (wrist_px, wrist_py), 15, (255, 255, 255), 2)
+                    self.mp_draw.draw_landmarks(
+                        frame, hand, self.mp_hands.HAND_CONNECTIONS
+                    )
+                    landmarks = hand.landmark
 
-                gesture = classify_gesture(landmarks)
+                    # Mark the wrist landmark (0), the only cursor-control point.
+                    wrist_px = int(landmarks[0].x * frame.shape[1])
+                    wrist_py = int(landmarks[0].y * frame.shape[0])
+                    marker_color = (0, 0, 255) if label == "Right" else (255, 180, 0)
+                    cv2.circle(frame, (wrist_px, wrist_py), 10, marker_color, -1)
+                    cv2.circle(frame, (wrist_px, wrist_py), 15, (255, 255, 255), 2)
+
+                    if label == "Right":
+                        right_landmarks = landmarks
+                    elif label == "Left":
+                        left_landmarks = landmarks
+
+            # Two-hand shortcut is evaluated independently of the right-hand
+            # mouse gesture so the left hand never moves the pointer.
+            self._update_alt_tab(left_landmarks, right_landmarks)
+
+            if right_landmarks is not None:
+                gesture = classify_gesture(right_landmarks)
 
                 if gesture == "pinch":
-                    self.previous_scroll_y = None
-                    self._handle_pinch(landmarks, now)
+                    self.scroll_anchor_y = None
+                    self.volume_anchor_y = None
+                    self._handle_pinch(right_landmarks, now)
 
                 elif gesture == "open":
                     self._end_pinch()
-                    self.previous_scroll_y = None
-                    # Use only the wrist point (landmark 0) for cursor movement.
+                    self.scroll_anchor_y = None
+                    self.volume_anchor_y = None
                     self._move_cursor_relative(
-                        landmarks[0].x,
-                        landmarks[0].y,
+                        right_landmarks[0].x,
+                        right_landmarks[0].y,
                         "open",
                     )
 
@@ -489,17 +629,32 @@ class FingerMouseApp:
                     self.previous_hand_x = None
                     self.previous_hand_y = None
                     self.active_pointer_gesture = None
-                    self._handle_scroll(landmarks)
+                    self.volume_anchor_y = None
+                    self._handle_scroll(right_landmarks, now)
+
+                elif gesture == "volume":
+                    self._end_pinch()
+                    self.previous_hand_x = None
+                    self.previous_hand_y = None
+                    self.active_pointer_gesture = None
+                    self.scroll_anchor_y = None
+                    self._handle_volume(right_landmarks, now)
 
                 else:
                     self._end_pinch()
-                    self.previous_scroll_y = None
+                    self.scroll_anchor_y = None
+                    self.volume_anchor_y = None
                     self.previous_hand_x = None
                     self.previous_hand_y = None
                     self.active_pointer_gesture = None
             else:
                 self._end_pinch()
-                self.previous_scroll_y = None
+                self.scroll_anchor_y = None
+                self.scroll_last_time = None
+                self.scroll_accumulator = 0.0
+                self.volume_anchor_y = None
+                self.volume_last_time = None
+                self.volume_accumulator = 0.0
                 self.cursor_x = None
                 self.cursor_y = None
                 self.previous_hand_x = None
@@ -538,6 +693,7 @@ class FingerMouseApp:
             self._reset_gestures()
         except Exception:
             pass
+        self._release_alt()
 
         self._release_camera()
         if self.hands is not None:
