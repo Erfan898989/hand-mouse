@@ -6,8 +6,9 @@ Gesture-controlled mouse with a small Windows-style settings panel.
 Gestures:
   - Open hand: move the cursor using only the wrist landmark (landmark 0).
   - Thumb + index pinch: hold left mouse button; move the wrist to drag.
-  - Keep the pinch held: after RIGHT_CLICK_HOLD seconds, convert the gesture
-    into one right click. Releasing the pinch ends the gesture.
+  - Auto mode: open hand moves; pinch holds left mouse for dragging.
+  - Manual mode: only a held pinch moves the pointer; double-pinch clicks left.
+  - Right-click is disabled.
   - Right hand controls the mouse, scrolling, and volume.
   - Right hand: index + middle raised = scroll; index + middle + ring = volume.
   - Left middle-thumb pinch holds Alt; right middle-thumb pinch presses Tab.
@@ -40,7 +41,11 @@ CAMERA_HEIGHT = 720
 
 # Pinch distance is measured in normalized image coordinates.
 PINCH_THRESHOLD = 0.045
-RIGHT_CLICK_HOLD = 1.5        # Seconds
+# Manual mode: a short, nearly-stationary pinch counts as a tap.
+MANUAL_CLICK_MAX_HOLD = 0.28
+MANUAL_DOUBLE_PINCH_INTERVAL = 0.45
+MANUAL_CLICK_MOVE_THRESHOLD = 0.025
+LEFT_HAND_RIGHT_CLICK_HOLD = 0.45  # Hold left-hand thumb+index pinch for right-click
 CURSOR_SMOOTHING = 0.22       # Lower = more responsive
 # Scroll/volume are controlled by how far the right wrist is held from the
 # starting point of the gesture. Distances are normalized camera coordinates.
@@ -61,6 +66,8 @@ PREVIEW_HEIGHT = 450
 UPDATE_INTERVAL_MS = 10
 RELATIVE_CURSOR_SPEED = 2.4
 CURSOR_DEAD_ZONE = 0.0018
+# Separate threshold for the two-hand Alt+Tab gesture.
+ALT_TAB_PINCH_THRESHOLD = 0.1
 PROCESSING_WIDTH = 640
 
 RESOLUTIONS = {
@@ -175,6 +182,8 @@ class FingerMouseApp:
 
         self.camera_var = tk.StringVar(value=str(CAMERA_INDEX))
         self.resolution_var = tk.StringVar(value="1280 × 720")
+        self.mode_var = tk.StringVar(value="Auto")
+        self.main_click_hand_var = tk.StringVar(value="Right hand")
         self.status_var = tk.StringVar(value="Starting camera…")
         self.gesture_var = tk.StringVar(value="Gesture: —")
 
@@ -186,8 +195,17 @@ class FingerMouseApp:
 
         # Pinch state
         self.pinch_started_at = None
-        self.pinch_is_right_click = False
         self.left_button_down = False
+        self.manual_pinch_start_x = None
+        self.manual_pinch_start_y = None
+        self.manual_pinch_moved = False
+        self.manual_last_tap_at = None
+
+        # Left-hand thumb+index pinch: right-click; short double pinch can
+        # perform the primary left-click when Left hand is selected.
+        self.left_click_pinch_started_at = None
+        self.left_click_last_tap_at = None
+        self.left_click_pinch_active = False
 
         # Scroll / volume position-hold states
         self.scroll_anchor_y = None
@@ -238,6 +256,26 @@ class FingerMouseApp:
         self.resolution_combo.grid(row=0, column=4, padx=8, sticky="w")
         self.resolution_combo.bind("<<ComboboxSelected>>", self._change_resolution)
 
+        ttk.Label(settings, text="Mode:").grid(
+            row=1, column=0, sticky="w", pady=(10, 0)
+        )
+        self.mode_combo = ttk.Combobox(
+            settings, textvariable=self.mode_var,
+            values=("Auto", "Manual"), state="readonly", width=16,
+        )
+        self.mode_combo.grid(row=1, column=1, padx=(8, 18), pady=(10, 0), sticky="w")
+        self.mode_combo.bind("<<ComboboxSelected>>", self._change_mode)
+
+        ttk.Label(settings, text="Main click:").grid(
+            row=1, column=2, sticky="w", padx=(0, 4), pady=(10, 0)
+        )
+        self.main_click_combo = ttk.Combobox(
+            settings, textvariable=self.main_click_hand_var,
+            values=("Right hand", "Left hand"), state="readonly", width=16,
+        )
+        self.main_click_combo.grid(row=1, column=3, columnspan=2, padx=8, pady=(10, 0), sticky="w")
+        self.main_click_combo.bind("<<ComboboxSelected>>", self._change_main_click_hand)
+
         preview_frame = ttk.LabelFrame(outer, text="Live camera preview", padding=8)
         preview_frame.pack(fill="both", expand=True)
 
@@ -254,9 +292,11 @@ class FingerMouseApp:
         ttk.Label(footer, textvariable=self.status_var).pack(side="right")
 
         help_text = (
-            "Open hand: move  |  Pinch: drag / hold for right-click  |  "
-            "Right hand: open=move, pinch=drag, 2 fingers=scroll, 3 fingers=volume  |  "
-            "Left middle+thumb pinch + right middle+thumb pinch: Alt+Tab"
+            "Auto: open hand=move, pinch=left-drag  |  "
+            "Cursor: right palm/wrist (always)  |  Main click: selected hand  |  "
+            "Left hand thumb+index hold=right-click; if Main click=Left hand, "
+            "double short pinch=left-click  |  2 fingers=scroll, 3 fingers=volume  |  "
+            "Left middle+thumb + right middle+thumb: Alt+Tab"
         )
         ttk.Label(outer, text=help_text, wraplength=900).pack(
             anchor="w", pady=(8, 0)
@@ -305,7 +345,13 @@ class FingerMouseApp:
                 pass
         self.left_button_down = False
         self.pinch_started_at = None
-        self.pinch_is_right_click = False
+        self.manual_pinch_start_x = None
+        self.manual_pinch_start_y = None
+        self.manual_pinch_moved = False
+        self.manual_last_tap_at = None
+        self.left_click_pinch_started_at = None
+        self.left_click_last_tap_at = None
+        self.left_click_pinch_active = False
         self.scroll_anchor_y = None
         self.scroll_last_time = None
         self.scroll_accumulator = 0.0
@@ -319,6 +365,23 @@ class FingerMouseApp:
         self.previous_hand_x = None
         self.previous_hand_y = None
         self.active_pointer_gesture = None
+
+    def _change_main_click_hand(self, _event=None):
+        self._end_pinch()
+        self.left_click_pinch_started_at = None
+        self.left_click_last_tap_at = None
+        self.left_click_pinch_active = False
+        self.gesture_var.set(f"Main click: {self.main_click_hand_var.get()}")
+
+    def _change_mode(self, _event=None):
+        self._end_pinch()
+        self.previous_hand_x = None
+        self.previous_hand_y = None
+        self.active_pointer_gesture = None
+        self.cursor_x = None
+        self.cursor_y = None
+        self.manual_last_tap_at = None
+        self.gesture_var.set(f"Mode: {self.mode_var.get()}")
 
     def _change_camera(self, _event=None):
         self._release_camera()
@@ -388,43 +451,96 @@ class FingerMouseApp:
         pyautogui.moveTo(int(self.cursor_x), int(self.cursor_y), _pause=False)
 
     def _handle_pinch(self, landmarks, now):
-        # Cursor movement is controlled ONLY by landmark 0 (the wrist).
-        # Thumb and index landmarks are used only to recognize the pinch.
+        # Right hand remains the ONLY pointer controller. Its pinch moves the
+        # pointer in Manual mode and can hold the primary click in Auto mode.
         x = landmarks[0].x
         y = landmarks[0].y
+        manual = self.mode_var.get() == "Manual"
+        main_click_is_right = self.main_click_hand_var.get() == "Right hand"
 
         if self.pinch_started_at is None:
             self.pinch_started_at = now
-            self.pinch_is_right_click = False
-            pyautogui.mouseDown(button="left", _pause=False)
-            self.left_button_down = True
+            self.manual_pinch_start_x = x
+            self.manual_pinch_start_y = y
+            self.manual_pinch_moved = False
+            if not manual and main_click_is_right:
+                pyautogui.mouseDown(button="left", _pause=False)
+                self.left_button_down = True
 
-        # Once the long-hold right click has fired, keep the pointer still
-        # until the pinch is released (like a trackpad secondary-click).
-        if self.pinch_is_right_click:
-            return
+        total_move = (
+            (x - self.manual_pinch_start_x) ** 2
+            + (y - self.manual_pinch_start_y) ** 2
+        ) ** 0.5
+        if total_move >= MANUAL_CLICK_MOVE_THRESHOLD:
+            self.manual_pinch_moved = True
 
-        self._move_cursor_relative(x, y, "pinch")
-
-        held_for = now - self.pinch_started_at
-        if held_for >= RIGHT_CLICK_HOLD and not self.pinch_is_right_click:
-            # Convert the held pinch into one right-click, not a left drag.
-            if self.left_button_down:
-                pyautogui.mouseUp(button="left", _pause=False)
-                self.left_button_down = False
-            pyautogui.click(button="right", _pause=False)
-            self.pinch_is_right_click = True
+        # The right wrist/palm controls the pointer regardless of click-hand choice.
+        self._move_cursor_relative(x, y, "right_pinch")
 
     def _end_pinch(self):
+        manual = self.mode_var.get() == "Manual"
+        main_click_is_right = self.main_click_hand_var.get() == "Right hand"
+
         if self.left_button_down:
             pyautogui.mouseUp(button="left", _pause=False)
         self.left_button_down = False
+
+        if (main_click_is_right and manual
+                and self.pinch_started_at is not None):
+            held_for = time.time() - self.pinch_started_at
+            is_tap = (held_for <= MANUAL_CLICK_MAX_HOLD
+                      and not self.manual_pinch_moved)
+            if is_tap:
+                now = time.time()
+                if (self.manual_last_tap_at is not None
+                        and now - self.manual_last_tap_at <= MANUAL_DOUBLE_PINCH_INTERVAL):
+                    pyautogui.click(button="left", _pause=False)
+                    self.manual_last_tap_at = None
+                else:
+                    self.manual_last_tap_at = now
+            elif self.manual_pinch_moved:
+                self.manual_last_tap_at = None
+
         self.pinch_started_at = None
-        self.pinch_is_right_click = False
-        if self.active_pointer_gesture == "pinch":
+        self.manual_pinch_start_x = None
+        self.manual_pinch_start_y = None
+        self.manual_pinch_moved = False
+        if self.active_pointer_gesture in ("right_pinch", "pinch", "manual_pinch"):
             self.previous_hand_x = None
             self.previous_hand_y = None
             self.active_pointer_gesture = None
+
+    def _handle_left_hand_click(self, landmarks, now):
+        """Left thumb+index pinch: hold for right-click; optional double-tap left-click."""
+        active = distance(landmarks[4], landmarks[8]) < PINCH_THRESHOLD
+
+        if active and not self.left_click_pinch_active:
+            self.left_click_pinch_active = True
+            self.left_click_pinch_started_at = now
+
+        elif not active and self.left_click_pinch_active:
+            held_for = now - (self.left_click_pinch_started_at or now)
+            self.left_click_pinch_active = False
+            self.left_click_pinch_started_at = None
+
+            if held_for >= LEFT_HAND_RIGHT_CLICK_HOLD:
+                pyautogui.click(button="right", _pause=False)
+                self.left_click_last_tap_at = None
+            elif self.main_click_hand_var.get() == "Left hand":
+                if (self.left_click_last_tap_at is not None
+                        and now - self.left_click_last_tap_at <= MANUAL_DOUBLE_PINCH_INTERVAL):
+                    pyautogui.click(button="left", _pause=False)
+                    self.left_click_last_tap_at = None
+                else:
+                    self.left_click_last_tap_at = now
+
+        # If tracking loses the left hand, release the gesture state safely.
+        if active and self.left_click_pinch_started_at is not None:
+            if (now - self.left_click_pinch_started_at >= LEFT_HAND_RIGHT_CLICK_HOLD
+                    and self.main_click_hand_var.get() != "Left hand"):
+                # Fire once while held when Left hand is not assigned to primary click.
+                pyautogui.click(button="right", _pause=False)
+                self.left_click_pinch_started_at = float("inf")
 
     @staticmethod
     def _speed_from_distance(distance_from_anchor, distance_b, distance_a,
@@ -508,11 +624,11 @@ class FingerMouseApp:
         # while Alt is held taps Tab once. Alt remains down until left release.
         left_active = (
             left_landmarks is not None
-            and distance(left_landmarks[4], left_landmarks[12]) < PINCH_THRESHOLD
+            and distance(left_landmarks[4], left_landmarks[12]) < ALT_TAB_PINCH_THRESHOLD
         )
         right_active = (
             right_landmarks is not None
-            and distance(right_landmarks[4], right_landmarks[12]) < PINCH_THRESHOLD
+            and distance(right_landmarks[4], right_landmarks[12]) < ALT_TAB_PINCH_THRESHOLD
         )
 
         if left_active and not self.alt_held:
@@ -528,8 +644,8 @@ class FingerMouseApp:
 
     def _draw_overlay(self, frame, gesture):
         labels = {
-            "open": "OPEN HAND  |  MOVE WITH WRIST POINT",
-            "pinch": "PINCH  |  WRIST MOVES / DRAG",
+            "open": "AUTO: OPEN HAND MOVES" if self.mode_var.get() == "Auto" else "MANUAL: PINCH TO MOVE",
+            "pinch": "RIGHT HAND PINCH  |  MOVE POINTER",
             "scroll": "RIGHT HAND: TWO FINGERS  |  SCROLL",
             "volume": "RIGHT HAND: THREE FINGERS  |  VOLUME",
             "none": "SHOW A GESTURE",
@@ -606,6 +722,15 @@ class FingerMouseApp:
             # mouse gesture so the left hand never moves the pointer.
             self._update_alt_tab(left_landmarks, right_landmarks)
 
+            # Left-hand thumb+index pinch is reserved for right-click. If the
+            # left hand is selected as Main click, a quick double pinch instead
+            # produces a left-click; a sustained pinch remains right-click.
+            if left_landmarks is not None:
+                self._handle_left_hand_click(left_landmarks, now)
+            else:
+                self.left_click_pinch_active = False
+                self.left_click_pinch_started_at = None
+
             if right_landmarks is not None:
                 gesture = classify_gesture(right_landmarks)
 
@@ -618,11 +743,16 @@ class FingerMouseApp:
                     self._end_pinch()
                     self.scroll_anchor_y = None
                     self.volume_anchor_y = None
-                    self._move_cursor_relative(
-                        right_landmarks[0].x,
-                        right_landmarks[0].y,
-                        "open",
-                    )
+                    if self.mode_var.get() == "Auto":
+                        self._move_cursor_relative(
+                            right_landmarks[0].x,
+                            right_landmarks[0].y,
+                            "open",
+                        )
+                    else:
+                        self.previous_hand_x = None
+                        self.previous_hand_y = None
+                        self.active_pointer_gesture = None
 
                 elif gesture == "scroll":
                     self._end_pinch()
