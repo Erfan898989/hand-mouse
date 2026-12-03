@@ -1,123 +1,174 @@
 # Finger Mouse
 
-Control your computer's mouse with hand gestures using a webcam.
+یک برنامه کنترل ماوس با حرکت دست و وب‌کم که با استفاده از **MediaPipe،
+OpenCV، PyAutoGUI و Tkinter** اجرا می‌شود.
 
-Finger Mouse uses **only the wrist landmark (MediaPipe hand landmark 0)** to control cursor movement. The thumb and index finger are used for pinch detection, not for positioning the cursor.
+این برنامه موقعیت دست‌ها را از تصویر دوربین تشخیص می‌دهد و بر اساس ژست
+انگشت‌ها، حرکت نشانگر، کلیک، اسکرول و کنترل صدا را انجام می‌دهد.
 
-## Features
+## قابلیت‌ها
 
-- **Move cursor:** Raise your open hand and move your wrist. Cursor movement is relative, like a trackpad; moving your wrist to a corner of the camera image does not make the cursor jump to that screen corner.
-- **Left click / drag:** Pinch your thumb and index finger together. The left mouse button is held while the pinch is active, so you can drag by moving your wrist.
-- **Right click:** Keep the pinch held for 1.5 seconds. The app releases the left button and performs one right click.
-- **Scroll:** Raise your index and middle fingers while keeping your ring and pinky fingers down. Move your hand vertically to scroll. The cursor stays still in this mode.
-- **Camera settings:** Choose an available camera and select its resolution in the settings window.
-- **Live preview:** The webcam preview shows the detected hand. The red marker highlights landmark 0, the wrist point used for cursor movement.
+-   حرکت نشانگر ماوس با دست راست
+-   نگه‌داشتن کلیک چپ و کشیدن (Drag)
+-   اجرای کلیک راست با نگه‌داشتن ژست Pinch
+-   اسکرول با دست چپ و تشخیص مرکز کف دست
+-   کم و زیاد کردن صدای سیستم با دست راست
+-   میانبر Alt+Tab با استفاده از هر دو دست
+-   پنجره تنظیمات برای انتخاب دوربین و وضوح تصویر
 
-## Requirements
+## ژست‌ها و کنترل‌ها
 
-- Windows 10 or Windows 11
-- Python 3.10–3.12 (64-bit recommended)
-- A webcam
-- The Python packages listed in [`requirements.txt`](requirements.txt)
+  -----------------------------------------------------------------------
+  دست                     ژست                     عملکرد
+  ----------------------- ----------------------- -----------------------
+  راست                    کف دست باز              حرکت نشانگر ماوس
 
-`tkinter` is used for the settings window and is normally included with the standard Windows Python installer.
+  راست                    نزدیک کردن نوک شست و    نگه‌داشتن کلیک چپ و Drag
+                          انگشت اشاره (Pinch)     
 
-## Installation
+  راست                    نگه‌داشتن Pinch به مدت   یک کلیک راست
+                          حدود ۱٫۵ ثانیه          
 
-Open PowerShell in the project folder.
+  راست                    بالا نگه‌داشتن سه انگشت  کنترل صدا
+                          اشاره، وسط و حلقه       
 
-1. Create a virtual environment:
+  چپ                      بالا نگه‌داشتن انگشت     اسکرول
+                          اشاره و وسط             
 
-   ```powershell
-   py -3.11 -m venv env
-   ```
+  چپ + راست               شست و انگشت وسط دست چپ  Alt+Tab
+                          را به هم بچسبانید و سپس 
+                          با شست و انگشت وسط دست  
+                          راست ژست Pinch بزنید    
+  -----------------------------------------------------------------------
 
-2. Activate it:
+### روش کار اسکرول
 
-   ```powershell
-   .\env\Scripts\Activate.ps1
-   ```
+1.  دست چپ را جلوی دوربین قرار دهید.
+2.  انگشت اشاره و وسط را بالا نگه دارید و دو انگشت دیگر را پایین نگه
+    دارید.
+3.  پس از تشخیص ژست، نقطه شروع از مرکز تقریبی کف دست ثبت می‌شود.
+4.  دست را نسبت به نقطه شروع بالا ببرید تا صفحه به بالا اسکرول شود؛
+    پایین بردن دست، اسکرول رو به پایین ایجاد می‌کند.
+5.  هرچه فاصله کف دست از نقطه شروع بیشتر باشد، سرعت اسکرول بیشتر می‌شود.
 
-   If PowerShell blocks activation, you can use Command Prompt instead:
+مرکز کف دست با میانگین مختصات نقاط مچ و پایه چهار انگشت محاسبه می‌شود تا
+حرکت انگشت‌ها تأثیر کمتری روی اسکرول داشته باشد.
 
-   ```bat
-   env\Scripts\activate.bat
-   ```
+### کنترل صدا
 
-3. Upgrade pip and install dependencies:
+با دست راست سه انگشت اشاره، وسط و حلقه را بالا نگه دارید. پس از ثبت نقطه
+شروع، بالا بردن دست صدا را بیشتر و پایین آوردن آن صدا را کمتر می‌کند.
+فاصله بیشتر از نقطه شروع، سرعت تغییر صدا را افزایش می‌دهد.
 
-   ```powershell
-   python -m pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
+## پیش‌نیازها
 
-## Run
+-   ویندوز
+-   Python
+-   وب‌کم
+-   کتابخانه‌های Python زیر:
+    -   `mediapipe`
+    -   `opencv-python`
+    -   `pyautogui`
+    -   `pillow`
 
-Place `hand_mouse_wrist_point.py` in the project folder, then run:
+## نصب
 
-```powershell
-python hand_mouse_wrist_point.py
+ترمینال را در پوشه پروژه باز کنید و در صورت تمایل یک محیط مجازی بسازید:
+
+``` bash
+python -m venv .venv
 ```
 
-The settings window will open and attempt to find your webcam.
+فعال‌سازی محیط مجازی در ویندوز:
 
-## Gesture reference
+``` powershell
+.venv\Scripts\activate
+```
 
-| Gesture | Action |
-|---|---|
-| Open hand (four fingers raised) | Move cursor using the wrist point |
-| Thumb + index finger pinch | Hold left mouse button |
-| Hold pinch for 1.5 seconds | Perform one right click |
-| Index + middle fingers raised (ring and pinky down) | Scroll vertically |
-| No recognized gesture | No mouse action |
+نصب وابستگی‌ها:
 
-## Configuration
+``` bash
+python -m pip install --upgrade pip
+python -m pip install mediapipe opencv-python pyautogui pillow
+```
 
-You can adjust the constants near the top of `hand_mouse.py`:
+اگر نسخه نصب‌شده MediaPipe از `mp.solutions` پشتیبانی نکرد، نسخه سازگار
+را نصب کنید:
 
-| Setting | Purpose |
-|---|---|
-| `RIGHT_CLICK_HOLD` | Seconds the pinch must be held before a right click |
-| `RELATIVE_CURSOR_SPEED` | Cursor movement sensitivity |
-| `CURSOR_SMOOTHING` | Cursor smoothing; lower values respond more quickly |
-| `CURSOR_DEAD_ZONE` | Filters tiny wrist movements to reduce jitter |
-| `SCROLL_SENSITIVITY` | Scroll speed |
-| `PINCH_THRESHOLD` | Distance threshold used to detect a pinch |
-| `PROCESSING_WIDTH` | Width used for hand-detection processing; lower values can reduce CPU load |
+``` bash
+python -m pip install mediapipe==0.10.14
+```
 
-After changing a setting, close and restart the application.
+## اجرا
 
-## Safety
+فایل برنامه را از ترمینال اجرا کنید:
 
-- Move your hand away from the camera or close the application if gesture detection behaves unexpectedly.
-- PyAutoGUI's fail-safe is enabled. Moving the mouse to the top-left corner of the screen triggers its safety stop.
-- Do not use this application where accidental mouse input could cause harm or loss of work.
+``` bash
+python hand_mouse_two_hand_controls_left_scroll.py
+```
 
-## Troubleshooting
+پس از اجرا، دوربین را انتخاب کنید و وضوح تصویر را از پنجره تنظیمات تغییر
+دهید.
 
-**The camera is not detected**
-- Check that the webcam is connected and not being used exclusively by another application.
-- Use **Refresh cameras** in the app.
-- Try another camera index if multiple cameras are connected.
+## تنظیمات قابل تغییر در کد
 
-**MediaPipe reports that `mp.solutions` is unavailable**
-- Use the pinned version in `requirements.txt` and reinstall dependencies:
+مقادیر زیر در ابتدای فایل برنامه قرار دارند:
 
-  ```powershell
-  pip uninstall mediapipe -y
-  pip install -r requirements.txt
-  ```
+  متغیر                                       کاربرد
+  ------------------------------------------- -----------------------------------------------
+  `CAMERA_INDEX`                              شماره دوربین پیش‌فرض
+  `CAMERA_WIDTH` و `CAMERA_HEIGHT`            وضوح اولیه دوربین
+  `PINCH_THRESHOLD`                           حساسیت تشخیص Pinch
+  `RIGHT_CLICK_HOLD`                          مدت نگه‌داشتن Pinch برای کلیک راست
+  `SCROLL_DISTANCE_A` و `SCROLL_DISTANCE_B`   فاصله‌های مرجع اسکرول
+  `SCROLL_SPEED_C` و `SCROLL_SPEED_D`         سرعت اسکرول
+  `VOLUME_DISTANCE_A` و `VOLUME_DISTANCE_B`   فاصله‌های مرجع کنترل صدا
+  `VOLUME_SPEED_C` و `VOLUME_SPEED_D`         سرعت تغییر صدا
+  `GESTURE_DEAD_ZONE`                         محدوده بی‌تفاوتی برای جلوگیری از حرکت ناخواسته
 
-**The cursor feels too slow or too fast**
-- Adjust `RELATIVE_CURSOR_SPEED` in `hand_mouse.py`.
+برای افزایش سرعت اسکرول، مقادیر `SCROLL_SPEED_C` و `SCROLL_SPEED_D` را
+بیشتر کنید. برای کاهش حساسیت، مقدار `GESTURE_DEAD_ZONE` را کمی افزایش
+دهید.
 
-**The cursor jitters**
-- Increase `CURSOR_DEAD_ZONE` slightly or adjust `CURSOR_SMOOTHING`.
+## عیب‌یابی
 
-## Dependencies
+**دوربین شناسایی نمی‌شود** - مطمئن شوید برنامه دیگری از دوربین استفاده
+نمی‌کند. - از پنجره برنامه گزینه Refresh cameras را بزنید. - شماره دوربین
+را در `CAMERA_INDEX` تغییر دهید.
 
-See [`requirements.txt`](requirements.txt).
+**ژست‌ها درست تشخیص داده نمی‌شوند** - دست را کامل داخل کادر دوربین نگه
+دارید. - نور محیط را بهتر کنید. - انگشت‌ها را واضح و با فاصله مناسب از هم
+قرار دهید. - در صورت نیاز `PINCH_THRESHOLD` را تنظیم کنید.
 
-## License
+**اسکرول شروع نمی‌شود** - مطمئن شوید ژست دو انگشت را با دست چپ انجام
+می‌دهید. - هنگام شروع ژست، دست را برای لحظه‌ای ثابت نگه دارید تا نقطه شروع
+ثبت شود. - انگشت حلقه و کوچک را پایین نگه دارید.
 
-Choose and add a license before publishing this project if you want others to have explicit permission to reuse, modify, and distribute it.
+**برنامه کند یا دارای تأخیر است** - وضوح دوربین را از پنجره تنظیمات کاهش
+دهید؛ برای نمونه 640 × 480 یا 800 × 600. - برنامه‌های دیگری را که از
+دوربین یا پردازنده استفاده می‌کنند ببندید.
+
+## نکات
+
+-   برای عملکرد بهتر، دست‌ها باید در نور مناسب و در محدوده دید دوربین
+    باشند.
+-   این برنامه از `PyAutoGUI` برای کنترل ماوس، صفحه‌کلید و اسکرول استفاده
+    می‌کند.
+-   قابلیت‌های کلیدهای رسانه‌ای و رفتار بعضی از کلیدها ممکن است بسته به
+    سیستم‌عامل و سخت‌افزار متفاوت باشد.
+-   گوشه بالا-چپ صفحه را به‌عنوان محدوده توقف اضطراری PyAutoGUI در نظر
+    بگیرید؛ حرکت سریع نشانگر به آن گوشه می‌تواند کنترل خودکار را متوقف
+    کند.
+
+## ساختار پروژه
+
+``` text
+project/
+├── hand_mouse_two_hand_controls_left_scroll.py
+└── README.md
+```
+
+## مجوز
+
+در صورت انتشار عمومی پروژه، نوع مجوز را متناسب با شرایط استفاده و
+وابستگی‌های آن مشخص کنید.
