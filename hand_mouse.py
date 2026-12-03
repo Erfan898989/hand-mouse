@@ -15,7 +15,7 @@ Gestures:
   - No hand / unrecognized pose: no mouse action.
 
 Run from the project's virtual environment:
-    python hand_mouse_wrist_point.py
+    python hand_mouse.py
 
 Dependencies:
     pip install mediapipe opencv-python pyautogui pillow
