@@ -4,10 +4,59 @@
 است.
 ## پیش‌نیازها
 
+-   ویندوز
+-   Python
+-   وب‌کم
+-   کتابخانه‌های Python زیر:
+    -   `mediapipe`
+    -   `opencv-python`
+    -   `pyautogui`
+    -   `pillow`
 
-- پایتون ۳٫۱۰ تا ۳٫۱۲ (۶۴ بیتی) — نسخه‌ای ۳٫۱۳ به بالا با `mediapipe==0.10.14` سازگار نیست.
- - نصب وابستگی‌ها: `pip install -r requirements.txt`
+## نصب
 
+ترمینال را در پوشه پروژه باز کنید و در صورت تمایل یک محیط مجازی بسازید:
+
+``` bash
+python -m venv .venv
+```
+
+فعال‌سازی محیط مجازی در ویندوز:
+
+``` powershell
+.venv\Scripts\activate
+```
+
+نصب وابستگی‌ها:
+
+``` bash
+python -m pip install --upgrade pip
+python -m pip install mediapipe opencv-python pyautogui pillow
+```
+
+اگر نسخه نصب‌شده MediaPipe از `mp.solutions` پشتیبانی نکرد، نسخه سازگار
+را نصب کنید:
+
+``` bash
+python -m pip install mediapipe==0.10.14
+```
+
+## اجرا
+
+فایل برنامه را از ترمینال اجرا کنید:
+
+``` bash
+python hand_mouse_two_hand_controls_left_scroll.py
+```
+
+پس از اجرا، دوربین را انتخاب کنید و وضوح تصویر را از پنجره تنظیمات تغییر
+دهید.
+
+یا 
+
+``` 
+Run.bat
+```
 
 ## دوربین و تصویر
 
