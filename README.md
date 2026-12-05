@@ -15,6 +15,10 @@
 
 ## نصب
 
+``` 
+install.bat
+```
+
 ترمینال را در پوشه پروژه باز کنید و در صورت تمایل یک محیط مجازی بسازید:
 
 ``` bash
@@ -46,7 +50,7 @@ python -m pip install mediapipe==0.10.14
 فایل برنامه را از ترمینال اجرا کنید:
 
 ``` bash
-python hand_mouse_two_hand_controls_left_scroll.py
+python hand_mouse.py
 ```
 
 پس از اجرا، دوربین را انتخاب کنید و وضوح تصویر را از پنجره تنظیمات تغییر
